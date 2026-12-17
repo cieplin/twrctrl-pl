@@ -28,7 +28,17 @@ interface AdjacencyItem {
   lengthM: number;
 }
 
-export function buildAdjacency(airport: AirportConfig): Map<string, AdjacencyItem[]> {
+interface CachedGraph {
+  adj: Map<string, AdjacencyItem[]>;
+  nodeMap: Map<string, AirportNode>;
+}
+
+const graphCache = new WeakMap<AirportConfig, CachedGraph>();
+
+export function getGraph(airport: AirportConfig): CachedGraph {
+  const cached = graphCache.get(airport);
+  if (cached) return cached;
+
   const nodeMap = new Map<string, AirportNode>(airport.nodes.map((n) => [n.id, n]));
   const adj = new Map<string, AdjacencyItem[]>();
   for (const n of airport.nodes) {
@@ -44,7 +54,13 @@ export function buildAdjacency(airport: AirportConfig): Map<string, AdjacencyIte
       adj.get(edge.to)?.push({ to: edge.from, edge, lengthM: len });
     }
   }
-  return adj;
+  const entry = { adj, nodeMap };
+  graphCache.set(airport, entry);
+  return entry;
+}
+
+export function buildAdjacency(airport: AirportConfig): Map<string, AdjacencyItem[]> {
+  return getGraph(airport).adj;
 }
 
 export function findNearestNode(airport: AirportConfig, x: number, y: number): AirportNode {
@@ -75,10 +91,21 @@ function normalizeRunwayCrossings(airport: AirportConfig, tokens: string[]): Set
   return set;
 }
 
+export function matchesTaxiwayToken(edgeOrLabel: string, token: string): boolean {
+  const v = token.trim().toUpperCase();
+  const e = edgeOrLabel.trim().toUpperCase();
+  if (!v || !e) return false;
+  if (e === v) return true;
+  if (/^[A-Z]+$/.test(v) && e.startsWith(v)) {
+    const rest = e.slice(v.length);
+    return /^\d/.test(rest);
+  }
+  return false;
+}
+
 function edgeMatchesVia(edge: AirportEdge, toNode: AirportNode, viaName: string): boolean {
-  const v = viaName.toUpperCase();
-  if (edge.name.toUpperCase() === v) return true;
-  if (toNode.label && toNode.label.toUpperCase() === v) return true;
+  if (matchesTaxiwayToken(edge.name, viaName)) return true;
+  if (toNode.label && matchesTaxiwayToken(toNode.label, viaName)) return true;
   return false;
 }
 
@@ -95,7 +122,7 @@ function getRunwayRemainingTora(
   }
   const otherEnd = runway.ends.find((e) => e.designator !== end.designator);
   if (!otherEnd) return { availableM: end.toraM, isFullLength: false };
-  const nodeMap = new Map(airport.nodes.map((n) => [n.id, n]));
+  const { nodeMap } = getGraph(airport);
   const entryNode = nodeMap.get(entryNodeId);
   const farNode = nodeMap.get(otherEnd.thresholdNodeId);
   if (!entryNode || !farNode) return { availableM: end.toraM, isFullLength: false };
@@ -113,8 +140,7 @@ export function computeTaxiRoute(
     | { kind: 'stand'; nodeId: string },
   options: RouteOptions = {}
 ): TaxiRoute {
-  const nodeMap = new Map<string, AirportNode>(airport.nodes.map((n) => [n.id, n]));
-  const adj = buildAdjacency(airport);
+  const { nodeMap, adj } = getGraph(airport);
   const vias = (options.vias ?? []).map((v) => v.toUpperCase());
   const allowedCrossings = normalizeRunwayCrossings(airport, options.allowedCrossings ?? []);
   let backtrackRunwayId: string | undefined;
@@ -466,7 +492,7 @@ export function extractRouteHolds(
   holdModifiers: RouteOptions['holdModifiers'] = []
 ): RouteHold[] {
   if (!holdModifiers || holdModifiers.length === 0) return [];
-  const nodeMap = new Map(airport.nodes.map((n) => [n.id, n]));
+  const { nodeMap } = getGraph(airport);
   const holds: RouteHold[] = [];
 
   for (const mod of holdModifiers) {
@@ -487,12 +513,12 @@ export function extractRouteHolds(
         }
       }
     } else {
-      // Hold short or give way before entering an edge named targetUpper (or prefix if --)
+      // Hold short or give way before entering an edge named targetUpper (supports taxiway families & -- prefix)
       for (let i = 0; i < edgeNames.length; i++) {
         const eName = edgeNames[i].toUpperCase();
         const match = mod.stayOff
-          ? eName.startsWith(targetUpper)
-          : eName === targetUpper;
+          ? matchesTaxiwayToken(eName, targetUpper) || eName.startsWith(targetUpper)
+          : matchesTaxiwayToken(eName, targetUpper);
         if (match) {
           holds.push({
             nodeId: nodeIds[i],

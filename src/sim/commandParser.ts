@@ -69,9 +69,26 @@ function getAllRunwayDesignators(airport: AirportConfig): string[] {
 function getAllTaxiwayNames(airport: AirportConfig): string[] {
   const set = new Set<string>();
   for (const e of airport.edges) {
-    if (e.type !== 'runway') set.add(e.name.toUpperCase());
+    if (e.type !== 'runway') {
+      const name = e.name.toUpperCase();
+      set.add(name);
+      const fam = name.match(/^([A-Z]+)\d+$/);
+      if (fam) set.add(fam[1]);
+    }
   }
   return Array.from(set).sort();
+}
+
+function compareStandNumbers(a: string, b: string): number {
+  const pa = a.match(/^(\d+)([A-Z]*)$/i);
+  const pb = b.match(/^(\d+)([A-Z]*)$/i);
+  if (pa && pb) {
+    const na = Number(pa[1]);
+    const nb = Number(pb[1]);
+    if (na !== nb) return na - nb;
+    return pa[2].localeCompare(pb[2]);
+  }
+  return a.localeCompare(b);
 }
 
 function findStandNode(
@@ -79,13 +96,14 @@ function findStandNode(
   kind: 'GATE' | 'STAND',
   num: string
 ) {
-  const targetLabel = `${kind} ${num.toUpperCase()}`;
+  const normNum = num.trim().toUpperCase();
+  const targetLabel = `${kind} ${normNum}`;
   return (
     airport.nodes.find(
       (n) => n.kind === 'stand' && n.standInfo?.label.toUpperCase() === targetLabel
     ) ??
     airport.nodes.find(
-      (n) => n.kind === 'stand' && n.standInfo?.number.toUpperCase() === num.toUpperCase()
+      (n) => n.kind === 'stand' && n.standInfo?.number.toUpperCase() === normNum
     ) ??
     null
   );
@@ -639,7 +657,21 @@ export function getAutocompleteSuggestions(
           token: ac.standLabel,
           insertText: `${ac.standLabel} `,
           label: `${ac.standLabel} [trasa]`,
-          description: `Kołowanie do przydzielonego stanowiska`,
+          description: 'Kołowanie do przydzielonego stanowiska',
+          category: 'target',
+        },
+        {
+          token: 'GATE',
+          insertText: 'GATE ',
+          label: 'GATE <nr>',
+          description: 'Przypisz inny gate z rękawem / terminalem',
+          category: 'target',
+        },
+        {
+          token: 'STAND',
+          insertText: 'STAND ',
+          label: 'STAND <nr>',
+          description: 'Przypisz inne stanowisko oddalone',
           category: 'target',
         },
         { token: 'HOLD', insertText: 'HOLD', label: 'HOLD', description: 'Zatrzymaj kołowanie', category: 'clearance' },
@@ -703,16 +735,39 @@ export function getAutocompleteSuggestions(
       }
     } else if (first === 'GATE' || first === 'STAND') {
       if (completedRest.length === 1) {
-        const matchingStands = sim.airport.nodes.filter(
-          (n) => n.kind === 'stand' && n.standInfo?.kind === first
-        );
+        const occupiedMap = new Map<string, string>();
+        for (const other of sim.aircraft) {
+          if (other.id !== ac.id && other.phase !== 'AIRBORNE' && other.phase !== 'ON_BLOCKS') {
+            occupiedMap.set(other.standId, other.callsign);
+          }
+        }
+        const matchingStands = sim.airport.nodes
+          .filter((n) => n.kind === 'stand' && n.standInfo?.kind === first)
+          .sort((a, b) => {
+            const aAssigned = a.id === ac.standId ? 0 : 1;
+            const bAssigned = b.id === ac.standId ? 0 : 1;
+            if (aAssigned !== bAssigned) return aAssigned - bAssigned;
+            const aOcc = occupiedMap.has(a.id) ? 1 : 0;
+            const bOcc = occupiedMap.has(b.id) ? 1 : 0;
+            if (aOcc !== bOcc) return aOcc - bOcc;
+            return compareStandNumbers(a.standInfo!.number, b.standInfo!.number);
+          });
+
         for (const s of matchingStands) {
-          const num = s.standInfo!.number;
+          const info = s.standInfo!;
+          const num = info.number;
+          const occBy = occupiedMap.get(s.id);
+          const status =
+            s.id === ac.standId
+              ? ' · przydzielone'
+              : occBy
+                ? ` · zajęte (${occBy})`
+                : ' · wolne';
           options.push({
             token: num,
             insertText: `${num} `,
             label: `${first} ${num}`,
-            description: `Stanowisko postojowe ${first} ${num}`,
+            description: `${info.apronName ?? 'APRON'} · Klasa ${info.maxClass}${info.hasJetway ? ' · Rękaw' : ''}${status}`,
             category: 'target',
           });
         }

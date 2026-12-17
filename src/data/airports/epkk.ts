@@ -1,231 +1,349 @@
-import type { AirportConfig, AirportEdge, AirportNode } from './types.ts';
+import { createProjector, dmsToDeg, lerp2D, projectPointOntoSegment } from './geo.ts';
+import { headingDeg, type AircraftSizeClass, type AirportConfig, type AirportEdge, type AirportNode } from './types.ts';
 
-// EPKK Kraków-Balice: single runway 07/25 (2550m x 60m, heading 072° / 252°)
-// u(072°) = (0.95106, 0.30902), normal NNW = (-0.30902, 0.95106)
-const nodes: AirportNode[] = [
-  // === RUNWAY 07/25 CENTERLINE ===
-  { id: 'RWY07_THR', x: -1212, y: -394, kind: 'runway_entry', runwayEnd: '07', label: '07' },
-  { id: 'RWY_D', x: -737, y: -239, kind: 'runway_entry', label: 'D' },
-  { id: 'RWY_C', x: -261, y: -85, kind: 'runway_entry', label: 'C' },
-  { id: 'RWY_B2', x: 262, y: 85, kind: 'runway_entry', label: 'B2' },
-  { id: 'RWY_G', x: 785, y: 255, kind: 'runway_entry', label: 'G' },
-  { id: 'RWY25_THR', x: 1213, y: 394, kind: 'runway_entry', runwayEnd: '25', label: '25' },
+// Official AIP Polska (AD 2 EPKK 1 / 4-3, AIRAC 11-26) ARP: 50°04'40" N, 019°47'05" E
+const toEnu = createProjector(dmsToDeg(50, 4, 40, 'N'), dmsToDeg(19, 47, 5, 'E'));
 
-  // === HOLD SHORT NODES FOR RWY 07/25 ===
-  { id: 'HS_07_E', x: -1238, y: -313, kind: 'hold_short', runwayGuard: '07/25', label: 'E' },
-  { id: 'HS_07_D', x: -763, y: -158, kind: 'hold_short', runwayGuard: '07/25', label: 'D' },
-  { id: 'HS_C', x: -287, y: -4, kind: 'hold_short', runwayGuard: '07/25', label: 'C' },
-  { id: 'HS_B2', x: 236, y: 166, kind: 'hold_short', runwayGuard: '07/25', label: 'B2' },
-  { id: 'HS_25_G', x: 759, y: 336, kind: 'hold_short', runwayGuard: '07/25', label: 'G' },
-  { id: 'HS_25_F', x: 1187, y: 475, kind: 'hold_short', runwayGuard: '07/25', label: 'F' },
+// Exact Runway 07/25 WGS-84 Thresholds (2550 x 60 m, DTHR 25 = 238 m)
+const THR_07 = toEnu(`50°04'31.43"N`, `019°46'05.14"E`);
+const THR_25 = toEnu(`50°04'48.88"N`, `019°48'10.41"E`);
 
-  // === PARALLEL TAXIWAY A (NORTH OF RUNWAY, +200m NNW) ===
-  { id: 'A_E', x: -1274, y: -204, kind: 'intersection', label: 'A' },
-  { id: 'A_D', x: -799, y: -49, kind: 'intersection', label: 'A' },
-  { id: 'A_C', x: -323, y: 105, kind: 'intersection', label: 'A' },
-  { id: 'A_B2', x: 200, y: 275, kind: 'intersection', label: 'A' },
-  { id: 'A_G', x: 723, y: 445, kind: 'intersection', label: 'A' },
-  { id: 'A_F', x: 1151, y: 584, kind: 'intersection', label: 'A' },
+const HDG_07 = Math.round(headingDeg(THR_07[0], THR_07[1], THR_25[0], THR_25[1])); // 078°
+const HDG_25 = (HDG_07 + 180) % 360; // 258°
 
-  // === APRON TAXIWAYS Z1 / Z2 / T ===
-  { id: 'Z_W', x: -150, y: 315, kind: 'intersection', label: 'Z1' },
-  { id: 'Z_M', x: 220, y: 435, kind: 'intersection', label: 'Z2' },
-  { id: 'Z_E', x: 580, y: 550, kind: 'intersection', label: 'Z3' },
-  { id: 'T_W', x: -580, y: 165, kind: 'intersection', label: 'T' },
+// Local Runway 07/25 Frame (u: 0..2550 along 07->25, n: perpendicular NNW ~348° toward Terminal)
+const _len = Math.hypot(THR_25[0] - THR_07[0], THR_25[1] - THR_07[1]);
+const _ux = (THR_25[0] - THR_07[0]) / _len;
+const _uy = (THR_25[1] - THR_07[1]) / _len;
+// Verify NNW: u ~ (+0.977, +0.211), so (-uy, ux) = (-0.211, +0.977) = NNW (348°)
+const _nx = -_uy;
+const _ny = _ux;
 
-  // === PASSENGER GATES 1..6 (PUSHBACK REQUIRED) ===
-  {
-    id: 'GATE_1',
-    x: -185,
-    y: 445,
-    kind: 'stand',
-    label: 'GATE 1',
-    standInfo: {
-      label: 'GATE 1',
-      kind: 'GATE',
-      number: '1',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'C',
-      apronTaxiway: 'Z1',
-    },
-  },
-  {
-    id: 'GATE_2',
-    x: -75,
-    y: 480,
-    kind: 'stand',
-    label: 'GATE 2',
-    standInfo: {
-      label: 'GATE 2',
-      kind: 'GATE',
-      number: '2',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'C',
-      apronTaxiway: 'Z1',
-    },
-  },
-  {
-    id: 'GATE_3',
-    x: 110,
-    y: 540,
-    kind: 'stand',
-    label: 'GATE 3',
-    standInfo: {
-      label: 'GATE 3',
-      kind: 'GATE',
-      number: '3',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'C',
-      apronTaxiway: 'Z2',
-    },
-  },
-  {
-    id: 'GATE_4',
-    x: 230,
-    y: 580,
-    kind: 'stand',
-    label: 'GATE 4',
-    standInfo: {
-      label: 'GATE 4',
-      kind: 'GATE',
-      number: '4',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'D',
-      apronTaxiway: 'Z2',
-    },
-  },
-  {
-    id: 'GATE_5',
-    x: 420,
-    y: 640,
-    kind: 'stand',
-    label: 'GATE 5',
-    standInfo: {
-      label: 'GATE 5',
-      kind: 'GATE',
-      number: '5',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'C',
-      apronTaxiway: 'Z3',
-    },
-  },
-  {
-    id: 'GATE_6',
-    x: 545,
-    y: 680,
-    kind: 'stand',
-    label: 'GATE 6',
-    standInfo: {
-      label: 'GATE 6',
-      kind: 'GATE',
-      number: '6',
-      headingDeg: 342,
-      pushbackRequired: true,
-      pushbackFacings: ['E', 'W', 'S'],
-      maxClass: 'C',
-      apronTaxiway: 'Z3',
-    },
-  },
+function un(u: number, n: number): [number, number] {
+  return [
+    Math.round((THR_07[0] + _ux * u + _nx * n) * 10) / 10,
+    Math.round((THR_07[1] + _uy * u + _ny * n) * 10) / 10,
+  ];
+}
 
-  // === REMOTE / MILITARY STANDS (SELF-MANEUVERING START) ===
-  {
-    id: 'STAND_11',
-    x: -690,
-    y: 280,
-    kind: 'stand',
-    label: 'STAND 11',
-    standInfo: {
-      label: 'STAND 11',
-      kind: 'STAND',
-      number: '11',
-      headingDeg: 162,
-      pushbackRequired: false,
-      maxClass: 'C',
-      apronTaxiway: 'T',
-    },
-  },
-  {
-    id: 'STAND_12',
-    x: -560,
-    y: 320,
-    kind: 'stand',
-    label: 'STAND 12',
-    standInfo: {
-      label: 'STAND 12',
-      kind: 'STAND',
-      number: '12',
-      headingDeg: 162,
-      pushbackRequired: false,
-      maxClass: 'C',
-      apronTaxiway: 'T',
-    },
-  },
+const nodes: AirportNode[] = [];
+const edges: AirportEdge[] = [];
+let edgeSeq = 1;
+
+function addNode(n: AirportNode): AirportNode {
+  nodes.push(n);
+  return n;
+}
+
+function addEdge(
+  from: string,
+  to: string,
+  type: AirportEdge['type'],
+  name: string,
+  maxSpeedKts: number,
+  options: { rapidExitFor?: string; widthM?: number } = {}
+): void {
+  edges.push({
+    id: `kk_${edgeSeq++}_${from}_${to}`,
+    from,
+    to,
+    type,
+    name,
+    maxSpeedKts,
+    bidirectional: true,
+    rapidExitFor: options.rapidExitFor,
+    widthM: options.widthM ?? (type === 'taxiway' ? 23 : type === 'apron' ? 16 : undefined),
+  });
+}
+
+// === RUNWAY 07/25 CENTERLINE ===
+const rwyChain: [string, number, string?, string?][] = [
+  ['RWY07_THR', 0, '07', '07'],
+  ['RWY_D', 680, 'D'],
+  ['RWY_C', 1320, 'C'],
+  ['RWY_B2', 1860, 'B2'],
+  ['RWY25_THR', _len, '25', '25'],
 ];
+for (const [id, u, label, runwayEnd] of rwyChain) {
+  const pt = un(u, 0);
+  addNode({ id, x: pt[0], y: pt[1], kind: 'runway_entry', label, runwayEnd });
+}
+for (let i = 0; i < rwyChain.length - 1; i++) {
+  addEdge(rwyChain[i][0], rwyChain[i + 1][0], 'runway', '07/25', 130);
+}
 
-const edges: AirportEdge[] = [
-  // === RUNWAY 07/25 ===
-  { id: 'r_1', from: 'RWY07_THR', to: 'RWY_D', type: 'runway', name: '07/25', maxSpeedKts: 165, bidirectional: true },
-  { id: 'r_2', from: 'RWY_D', to: 'RWY_C', type: 'runway', name: '07/25', maxSpeedKts: 165, bidirectional: true },
-  { id: 'r_3', from: 'RWY_C', to: 'RWY_B2', type: 'runway', name: '07/25', maxSpeedKts: 165, bidirectional: true },
-  { id: 'r_4', from: 'RWY_B2', to: 'RWY_G', type: 'runway', name: '07/25', maxSpeedKts: 165, bidirectional: true },
-  { id: 'r_5', from: 'RWY_G', to: 'RWY25_THR', type: 'runway', name: '07/25', maxSpeedKts: 165, bidirectional: true },
+// === PARALLEL TAXIWAY CORRIDOR S / T (n = 185 m NNW of RWY) + HOLD-SHORT GUARDS (F, D, C, A) ===
+// Note: TWY E is closed/unavailable per AIP
+const pF = addNode({ id: 'TWY_F', x: un(35, 185)[0], y: un(35, 185)[1], kind: 'intersection', label: 'F' });
+const pT = addNode({ id: 'TWY_T', x: un(680, 185)[0], y: un(680, 185)[1], kind: 'intersection', label: 'T' });
+const pS = addNode({ id: 'TWY_S', x: un(1320, 185)[0], y: un(1320, 185)[1], kind: 'intersection', label: 'S' });
+const pB2S = addNode({ id: 'TWY_B2S', x: un(1860, 185)[0], y: un(1860, 185)[1], kind: 'intersection', label: 'B1' });
+const pA = addNode({ id: 'TWY_A', x: un(_len - 20, 185)[0], y: un(_len - 20, 185)[1], kind: 'intersection', label: 'A' });
 
-  // === CONNECTORS ===
-  { id: 'c_e_r', from: 'RWY07_THR', to: 'HS_07_E', type: 'taxiway', name: 'E', maxSpeedKts: 20, bidirectional: true },
-  { id: 'c_e_t', from: 'HS_07_E', to: 'A_E', type: 'taxiway', name: 'E', maxSpeedKts: 22, bidirectional: true },
+addEdge(pF.id, pT.id, 'taxiway', 'T', 24);
+addEdge(pT.id, pS.id, 'taxiway', 'T', 24);
+addEdge(pS.id, pB2S.id, 'taxiway', 'S', 24);
+addEdge(pB2S.id, pA.id, 'taxiway', 'A', 24);
 
-  { id: 'c_d_r', from: 'RWY_D', to: 'HS_07_D', type: 'taxiway', name: 'D', maxSpeedKts: 35, bidirectional: true, rapidExitFor: '25' },
-  { id: 'c_d_t', from: 'HS_07_D', to: 'A_D', type: 'taxiway', name: 'D', maxSpeedKts: 25, bidirectional: true },
+function guard0725(hsId: string, rwyId: string, twyId: string, label: string, u: number, rapid?: string) {
+  const hsPt = un(u, 78);
+  addNode({ id: hsId, x: hsPt[0], y: hsPt[1], kind: 'hold_short', runwayGuard: '07/25', label });
+  addEdge(twyId, hsId, 'taxiway', label, 20);
+  addEdge(hsId, rwyId, 'taxiway', label, rapid ? 32 : 18, { rapidExitFor: rapid });
+}
+guard0725('HS_07_F', 'RWY07_THR', pF.id, 'F', 18);
+guard0725('HS_07_D', 'RWY_D', pT.id, 'D', 680);
+guard0725('HS_25_C', 'RWY_C', pS.id, 'C', 1320);
+guard0725('HS_25_B2', 'RWY_B2', pB2S.id, 'B2', 1860, '25');
+guard0725('HS_25_A', 'RWY25_THR', pA.id, 'A', _len - 10);
 
-  { id: 'c_c_r', from: 'RWY_C', to: 'HS_C', type: 'taxiway', name: 'C', maxSpeedKts: 30, bidirectional: true },
-  { id: 'c_c_t', from: 'HS_C', to: 'A_C', type: 'taxiway', name: 'C', maxSpeedKts: 25, bidirectional: true },
+// === MAIN PASSENGER & CARGO APRON TAXILANE Z1..Z6 (n = 355, running u = 1190..1990) ===
+const z1 = addNode({ id: 'Z_1', x: un(1220, 355)[0], y: un(1220, 355)[1], kind: 'intersection', label: 'Z1' });
+const z3 = addNode({ id: 'Z_3', x: un(1500, 355)[0], y: un(1500, 355)[1], kind: 'intersection', label: 'Z3' });
+const z5 = addNode({ id: 'Z_5', x: un(1760, 355)[0], y: un(1760, 355)[1], kind: 'intersection', label: 'Z5' });
+const z6 = addNode({ id: 'Z_6', x: un(1995, 355)[0], y: un(1995, 355)[1], kind: 'intersection', label: 'Z6' });
 
-  { id: 'c_b2_r', from: 'RWY_B2', to: 'HS_B2', type: 'taxiway', name: 'B2', maxSpeedKts: 40, bidirectional: true, rapidExitFor: '07' },
-  { id: 'c_b2_t', from: 'HS_B2', to: 'A_B2', type: 'taxiway', name: 'B2', maxSpeedKts: 28, bidirectional: true },
+// Outer Apron Service Lane B1..B4 (south of outer row 13..25, n = 235)
+const b4J = addNode({ id: 'B_4', x: un(1240, 235)[0], y: un(1240, 235)[1], kind: 'intersection', label: 'B4' });
+const b3J = addNode({ id: 'B_3', x: un(1500, 235)[0], y: un(1500, 235)[1], kind: 'intersection', label: 'B3' });
+const b1J = addNode({ id: 'B_1', x: un(1860, 235)[0], y: un(1860, 235)[1], kind: 'intersection', label: 'B1' });
 
-  { id: 'c_g_r', from: 'RWY_G', to: 'HS_25_G', type: 'taxiway', name: 'G', maxSpeedKts: 25, bidirectional: true },
-  { id: 'c_g_t', from: 'HS_25_G', to: 'A_G', type: 'taxiway', name: 'G', maxSpeedKts: 25, bidirectional: true },
+addEdge(pS.id, z1.id, 'taxiway', 'Z1', 18);
+addEdge(pS.id, b4J.id, 'taxiway', 'B4', 18);
+addEdge(b4J.id, z1.id, 'taxiway', 'Z1', 18);
+addEdge(b4J.id, b3J.id, 'taxiway', 'S', 20);
+addEdge(b3J.id, z3.id, 'taxiway', 'Z3', 18);
+addEdge(pB2S.id, b1J.id, 'taxiway', 'B1', 18);
+addEdge(b3J.id, b1J.id, 'taxiway', 'S', 20);
+addEdge(b1J.id, z5.id, 'taxiway', 'Z4', 18);
+addEdge(b1J.id, z6.id, 'taxiway', 'Z6', 18);
+addEdge(z6.id, pA.id, 'taxiway', 'B1', 18);
 
-  { id: 'c_f_r', from: 'RWY25_THR', to: 'HS_25_F', type: 'taxiway', name: 'F', maxSpeedKts: 22, bidirectional: true },
-  { id: 'c_f_t', from: 'HS_25_F', to: 'A_F', type: 'taxiway', name: 'F', maxSpeedKts: 22, bidirectional: true },
+// Segment connections along Z1..Z6 (Z1->Z2->Z3->Z4->Z5->Z6)
+addEdge(z1.id, z3.id, 'apron', 'Z2', 14);
+addEdge(z3.id, z5.id, 'apron', 'Z4', 14);
+addEdge(z5.id, z6.id, 'apron', 'Z6', 14);
 
-  // === PARALLEL TAXIWAY A ===
-  { id: 'a_1', from: 'A_E', to: 'A_D', type: 'taxiway', name: 'A', maxSpeedKts: 26, bidirectional: true },
-  { id: 'a_2', from: 'A_D', to: 'A_C', type: 'taxiway', name: 'A', maxSpeedKts: 26, bidirectional: true },
-  { id: 'a_3', from: 'A_C', to: 'A_B2', type: 'taxiway', name: 'A', maxSpeedKts: 26, bidirectional: true },
-  { id: 'a_4', from: 'A_B2', to: 'A_G', type: 'taxiway', name: 'A', maxSpeedKts: 26, bidirectional: true },
-  { id: 'a_5', from: 'A_G', to: 'A_F', type: 'taxiway', name: 'A', maxSpeedKts: 26, bidirectional: true },
+// === NW / DE-ICING APRON TAXILANES W1, W2, W3, G, B5, B6 (u = 330..850, n = 235 & 355) ===
+const b6J = addNode({ id: 'B_6', x: un(355, 240)[0], y: un(355, 240)[1], kind: 'intersection', label: 'B6' });
+const gJ = addNode({ id: 'TWY_G', x: un(680, 240)[0], y: un(680, 240)[1], kind: 'intersection', label: 'G' });
+const b5J = addNode({ id: 'B_5', x: un(910, 240)[0], y: un(910, 240)[1], kind: 'intersection', label: 'B5' });
 
-  // === APRON LANES Z1 / Z2 / Z3 & T ===
-  { id: 'z1_a', from: 'A_C', to: 'Z_W', type: 'taxiway', name: 'Z1', maxSpeedKts: 18, bidirectional: true },
-  { id: 'z2_a', from: 'A_B2', to: 'Z_M', type: 'taxiway', name: 'Z2', maxSpeedKts: 18, bidirectional: true },
-  { id: 'z3_a', from: 'A_G', to: 'Z_E', type: 'taxiway', name: 'Z3', maxSpeedKts: 18, bidirectional: true },
-  { id: 'z_12', from: 'Z_W', to: 'Z_M', type: 'apron', name: 'Z2', maxSpeedKts: 16, bidirectional: true },
-  { id: 'z_23', from: 'Z_M', to: 'Z_E', type: 'apron', name: 'Z3', maxSpeedKts: 16, bidirectional: true },
+const w1W = addNode({ id: 'W1_W', x: un(355, 355)[0], y: un(355, 355)[1], kind: 'intersection', label: 'W1' });
+const w2M = addNode({ id: 'W2_M', x: un(640, 355)[0], y: un(640, 355)[1], kind: 'intersection', label: 'W2' });
+const w3E = addNode({ id: 'W3_E', x: un(870, 355)[0], y: un(870, 355)[1], kind: 'intersection', label: 'W3' });
 
-  { id: 't_ad', from: 'A_D', to: 'T_W', type: 'taxiway', name: 'T', maxSpeedKts: 18, bidirectional: true },
-  { id: 't_ac', from: 'A_C', to: 'T_W', type: 'taxiway', name: 'T', maxSpeedKts: 18, bidirectional: true },
+addEdge(pF.id, b6J.id, 'taxiway', 'B6', 18);
+addEdge(b6J.id, gJ.id, 'taxiway', 'G', 18);
+addEdge(pT.id, gJ.id, 'taxiway', 'D', 18);
+addEdge(gJ.id, b5J.id, 'taxiway', 'B5', 18);
+addEdge(b5J.id, b4J.id, 'taxiway', 'T', 20);
+addEdge(b6J.id, w1W.id, 'taxiway', 'W1', 16);
+addEdge(gJ.id, w2M.id, 'taxiway', 'W2', 16);
+addEdge(b5J.id, w3E.id, 'taxiway', 'W3', 16);
+addEdge(w1W.id, w2M.id, 'apron', 'W2', 14);
+addEdge(w2M.id, w3E.id, 'apron', 'W3', 14);
+addEdge(w3E.id, z1.id, 'taxiway', 'T', 18);
 
-  // === GATES & STANDS ===
-  { id: 'g1', from: 'GATE_1', to: 'Z_W', type: 'apron', name: 'Z1', maxSpeedKts: 10, bidirectional: true },
-  { id: 'g2', from: 'GATE_2', to: 'Z_W', type: 'apron', name: 'Z1', maxSpeedKts: 10, bidirectional: true },
-  { id: 'g3', from: 'GATE_3', to: 'Z_M', type: 'apron', name: 'Z2', maxSpeedKts: 10, bidirectional: true },
-  { id: 'g4', from: 'GATE_4', to: 'Z_M', type: 'apron', name: 'Z2', maxSpeedKts: 10, bidirectional: true },
-  { id: 'g5', from: 'GATE_5', to: 'Z_E', type: 'apron', name: 'Z3', maxSpeedKts: 10, bidirectional: true },
-  { id: 'g6', from: 'GATE_6', to: 'Z_E', type: 'apron', name: 'Z3', maxSpeedKts: 10, bidirectional: true },
-  { id: 's11', from: 'STAND_11', to: 'T_W', type: 'apron', name: 'T', maxSpeedKts: 12, bidirectional: true },
-  { id: 's12', from: 'STAND_12', to: 'T_W', type: 'apron', name: 'T', maxSpeedKts: 12, bidirectional: true },
+interface PendingStand {
+  id: string;
+  kind: 'GATE' | 'STAND';
+  number: string;
+  pos: [number, number];
+  headingDeg: number;
+  pushbackRequired: boolean;
+  pushbackFacings?: string[];
+  maxClass: AircraftSizeClass;
+  laneName: string;
+  laneStart: string;
+  laneEnd: string;
+  apronName: string;
+  hasJetway?: boolean;
+}
+
+const pending: PendingStand[] = [];
+
+// 1. Terminal North Row (1R, 2L, 2R, 3..11 + Cargo 12 -> Z2/Z4/Z6, facing 348° NNW into Terminal Balice)
+const termRowDefs: [string, 'GATE' | 'STAND', number, AircraftSizeClass, boolean, string, string, string][] = [
+  ['1R', 'STAND', 1245, 'C', false, 'Z2', 'Z_1', 'Z_3'],
+  ['2L', 'STAND', 1295, 'C', false, 'Z2', 'Z_1', 'Z_3'],
+  ['2R', 'STAND', 1345, 'C', false, 'Z2', 'Z_1', 'Z_3'],
+  ['3', 'GATE', 1405, 'D', true, 'Z2', 'Z_1', 'Z_3'],
+  ['4', 'GATE', 1465, 'D', true, 'Z2', 'Z_1', 'Z_3'],
+  ['5', 'GATE', 1530, 'C', true, 'Z4', 'Z_3', 'Z_5'],
+  ['6', 'GATE', 1590, 'C', true, 'Z4', 'Z_3', 'Z_5'],
+  ['7', 'STAND', 1650, 'C', false, 'Z4', 'Z_3', 'Z_5'],
+  ['8', 'STAND', 1705, 'C', false, 'Z4', 'Z_3', 'Z_5'],
+  ['9', 'STAND', 1765, 'C', false, 'Z6', 'Z_5', 'Z_6'],
+  ['10', 'STAND', 1825, 'D', false, 'Z6', 'Z_5', 'Z_6'],
+  ['11', 'STAND', 1885, 'D', false, 'Z6', 'Z_5', 'Z_6'],
+  ['12', 'STAND', 1965, 'E', false, 'Z6', 'Z_5', 'Z_6'],
 ];
+for (const [num, kind, u, cls, jet, laneName, lStart, lEnd] of termRowDefs) {
+  pending.push({
+    id: `${kind}_${num}`,
+    kind,
+    number: num,
+    pos: un(u, 420),
+    headingDeg: (HDG_07 + 270) % 360, // 348° NNW facing Terminal
+    pushbackRequired: true,
+    pushbackFacings: ['E', 'W'],
+    maxClass: cls,
+    laneName,
+    laneStart: lStart,
+    laneEnd: lEnd,
+    apronName: num === '12' ? 'CARGO' : 'APRON BALICE',
+    hasJetway: jet,
+  });
+}
+
+// 2. Outer Passenger Row (STAND 13..25, self-maneuvering south of Z1..Z6 at n = 290)
+for (let i = 0; i < 13; i++) {
+  const num = String(13 + i);
+  const u = 1245 + i * 56;
+  const seg =
+    u <= 1500
+      ? ['Z2', 'Z_1', 'Z_3']
+      : u <= 1760
+        ? ['Z4', 'Z_3', 'Z_5']
+        : ['Z6', 'Z_5', 'Z_6'];
+  pending.push({
+    id: `STAND_${num}`,
+    kind: 'STAND',
+    number: num,
+    pos: un(u, 290),
+    headingDeg: (HDG_07 + 90) % 360, // 168° SSE facing RWY
+    pushbackRequired: false,
+    maxClass: i >= 10 ? 'D' : 'C',
+    laneName: seg[0],
+    laneStart: seg[1],
+    laneEnd: seg[2],
+    apronName: 'APRON BALICE',
+  });
+}
+
+// 3. NW / De-icing Apron (STAND 26..35 in 2 rows: 26..30 north of W2/W3, 31..35 south of W2/W3)
+for (let i = 0; i < 5; i++) {
+  const numN = String(26 + i);
+  const u = 390 + i * 112;
+  const seg = u <= 640 ? ['W2', 'W1_W', 'W2_M'] : ['W3', 'W2_M', 'W3_E'];
+  pending.push({
+    id: `STAND_${numN}`,
+    kind: 'STAND',
+    number: numN,
+    pos: un(u, 412),
+    headingDeg: (HDG_07 + 270) % 360,
+    pushbackRequired: false,
+    maxClass: i >= 3 ? 'D' : 'C',
+    laneName: seg[0],
+    laneStart: seg[1],
+    laneEnd: seg[2],
+    apronName: 'APRON NW / DE-ICING',
+  });
+}
+for (let i = 0; i < 5; i++) {
+  const numS = String(31 + i);
+  const u = 390 + i * 112;
+  const seg = u <= 640 ? ['W2', 'W1_W', 'W2_M'] : ['W3', 'W2_M', 'W3_E'];
+  pending.push({
+    id: `STAND_${numS}`,
+    kind: 'STAND',
+    number: numS,
+    pos: un(u, 295),
+    headingDeg: (HDG_07 + 90) % 360,
+    pushbackRequired: false,
+    maxClass: 'C',
+    laneName: seg[0],
+    laneStart: seg[1],
+    laneEnd: seg[2],
+    apronName: 'APRON NW / DE-ICING',
+  });
+}
+
+function materializeKkStands() {
+  const byLane = new Map<string, PendingStand[]>();
+  for (const s of pending) {
+    const k = `${s.laneStart}|${s.laneEnd}|${s.laneName}`;
+    const arr = byLane.get(k) ?? [];
+    arr.push(s);
+    byLane.set(k, arr);
+  }
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  for (const [k, list] of byLane.entries()) {
+    const [startId, endId, laneName] = k.split('|');
+    const sn = nodeMap.get(startId)!;
+    const en = nodeMap.get(endId)!;
+    const projList = list
+      .map((s) => ({
+        stand: s,
+        ...projectPointOntoSegment(s.pos, [sn.x, sn.y], [en.x, en.y]),
+      }))
+      .sort((a, b) => a.t - b.t);
+
+    let prevId = startId;
+    let prevPt: [number, number] = [sn.x, sn.y];
+    let lastJoint = startId;
+    for (const item of projList) {
+      let jointId: string;
+      const dPrev = Math.hypot(item.point[0] - prevPt[0], item.point[1] - prevPt[1]);
+      const dEnd = Math.hypot(item.point[0] - en.x, item.point[1] - en.y);
+      if (dPrev < 3.5) {
+        jointId = lastJoint;
+      } else if (dEnd < 3.5) {
+        jointId = endId;
+        if (prevId !== endId) {
+          addEdge(prevId, endId, 'apron', laneName, 14);
+          prevId = endId;
+          prevPt = [en.x, en.y];
+        }
+      } else {
+        jointId = `LN_${item.stand.id}`;
+        const jn = addNode({
+          id: jointId,
+          x: item.point[0],
+          y: item.point[1],
+          kind: 'intersection',
+          label: laneName,
+        });
+        nodeMap.set(jointId, jn);
+        addEdge(prevId, jointId, 'apron', laneName, 14);
+        prevId = jointId;
+        prevPt = item.point;
+      }
+      lastJoint = jointId;
+
+      const s = item.stand;
+      addNode({
+        id: s.id,
+        x: s.pos[0],
+        y: s.pos[1],
+        kind: 'stand',
+        label: `${s.kind} ${s.number}`,
+        standInfo: {
+          label: `${s.kind} ${s.number}`,
+          kind: s.kind,
+          number: s.number,
+          headingDeg: s.headingDeg,
+          pushbackRequired: s.pushbackRequired,
+          pushbackFacings: s.pushbackFacings,
+          maxClass: s.maxClass,
+          apronTaxiway: s.laneName,
+          apronName: s.apronName,
+          hasJetway: s.hasJetway,
+          leadInDistanceM: 46,
+        },
+      });
+      addEdge(s.id, jointId, 'apron', laneName, 10);
+    }
+    if (prevId !== endId) {
+      addEdge(prevId, endId, 'apron', laneName, 14);
+    }
+  }
+}
+
+materializeKkStands();
+
+void lerp2D;
 
 export const EPKK: AirportConfig = {
   icao: 'EPKK',
@@ -235,25 +353,33 @@ export const EPKK: AirportConfig = {
   city: 'Kraków',
   elevationFt: 792,
   towerFreq: '123.255',
-  groundFreq: '121.980',
+  groundFreq: '118.105',
   atisFreq: '126.130',
   towerCallsignEn: 'Krakow Tower',
   towerCallsignPl: 'Kraków Wieża',
   procedureStyle: 'EU',
-  defaultWind: { dirDeg: 250, speedKt: 10, gustKt: 14 },
+  defaultWind: { dirDeg: 255, speedKt: 10, gustKt: 14 },
   defaultActiveDep: '25',
   defaultActiveArr: '25',
-  boundsRadiusM: 1850,
+  boundsRadiusM: 1900,
+  defaultCenter: un(1220, 140),
+  towerPosition: un(1940, 485),
+  fieldBoundary: [
+    un(-140, -140),
+    un(_len + 140, -140),
+    un(_len + 140, 560),
+    un(-140, 560),
+  ],
   runways: [
     {
       id: '07/25',
       widthM: 60,
       lengthM: 2550,
-      nodeIds: ['RWY07_THR', 'RWY_D', 'RWY_C', 'RWY_B2', 'RWY_G', 'RWY25_THR'],
+      nodeIds: rwyChain.map((r) => r[0]),
       ends: [
         {
           designator: '07',
-          headingDeg: 72,
+          headingDeg: HDG_07,
           thresholdNodeId: 'RWY07_THR',
           toraM: 2550,
           ldaM: 2550,
@@ -262,12 +388,13 @@ export const EPKK: AirportConfig = {
         },
         {
           designator: '25',
-          headingDeg: 252,
+          headingDeg: HDG_25,
           thresholdNodeId: 'RWY25_THR',
           toraM: 2550,
-          ldaM: 2550,
+          ldaM: 2312,
           ilsAvailable: true,
           preferredOps: 'BOTH',
+          displacedThresholdM: 238,
         },
       ],
     },
@@ -277,71 +404,62 @@ export const EPKK: AirportConfig = {
   aprons: [
     {
       name: 'APRON BALICE',
-      polygon: [
-        [-280, 340],
-        [660, 645],
-        [620, 745],
-        [-310, 445],
-      ],
+      polygon: [un(1195, 225), un(2015, 225), un(2015, 455), un(1195, 455)],
     },
     {
-      name: 'APRON WEST',
-      polygon: [
-        [-760, 175],
-        [-490, 260],
-        [-525, 365],
-        [-795, 280],
-      ],
+      name: 'APRON NW / DE-ICING',
+      polygon: [un(325, 225), un(925, 225), un(925, 450), un(325, 450)],
     },
   ],
   buildings: [
     {
       name: 'TERMINAL BALICE',
-      polygon: [
-        [-230, 520],
-        [610, 790],
-        [575, 895],
-        [-265, 625],
-      ],
+      polygon: [un(1210, 458), un(1915, 458), un(1915, 550), un(1210, 550)],
+    },
+    {
+      name: 'TERMINAL CARGO',
+      polygon: [un(1930, 458), un(2035, 458), un(2035, 535), un(1930, 535)],
     },
   ],
   operators: [
     { icao: 'RYR', weight: 40 },
     { icao: 'WZZ', weight: 20 },
-    { icao: 'LOT', weight: 18 },
+    { icao: 'LOT', weight: 14 },
     { icao: 'DLH', weight: 8 },
+    { icao: 'KLM', weight: 6 },
     { icao: 'EZY', weight: 6 },
-    { icao: 'FIN', weight: 4 },
-    { icao: 'PLF', weight: 4 },
+    { icao: 'BAW', weight: 4 },
+    { icao: 'AFR', weight: 2 },
   ],
   scenarios: [
     {
-      id: 'epkk_rwy25_rush',
-      title: 'Popołudniowa fala na RWY 25',
-      description: 'Jeden pas, szybkie odloty Ryanair/Wizz Air i podejścia ILS na pas 25. Sekwencjonuj starty między przylotami używając LINE UP BHND.',
+      id: 'epkk_single_rwy',
+      title: 'Jednopasowy szczyt w Balicach (RWY 25)',
+      description:
+        'Wszystkie 36 stanowisk Balic (1R, 2L, 2R, GATE 3–6, STAND 7–25 i płyta NW 26–35) z przesuniętym progiem DTHR 25 (238 m) oraz drogami Z1–Z6 i W1–W3.',
       trafficLevel: 'normal',
       durationMin: 30,
-      windDirDeg: 250,
-      windSpeedKt: 11,
-      windGustKt: 16,
+      windDirDeg: 255,
+      windSpeedKt: 10,
+      windGustKt: 14,
       activeDep: '25',
       activeArr: '25',
       initialDepartures: 3,
       initialArrivals: 2,
     },
     {
-      id: 'epkk_rwy07_crosswind',
-      title: 'Odwrócony kierunek RWY 07',
-      description: 'Wiatr wschodni wymusza operacje na pas 07 bez pełnego ILS. Zarządzaj zjazdem B2 i ruchem wojskowym ze stanowisk 11/12.',
-      trafficLevel: 'normal',
+      id: 'epkk_rush_hour',
+      title: 'Poranna fala odlotów (PEAK)',
+      description: 'Wysoka presja na RWY 25: kontroluj odstępy i brak kolizji na drogach Z1–Z6 oraz S/T.',
+      trafficLevel: 'peak',
       durationMin: 30,
-      windDirDeg: 85,
-      windSpeedKt: 14,
-      windGustKt: 21,
-      activeDep: '07',
-      activeArr: '07',
-      initialDepartures: 2,
-      initialArrivals: 2,
+      windDirDeg: 240,
+      windSpeedKt: 13,
+      windGustKt: 19,
+      activeDep: '25',
+      activeArr: '25',
+      initialDepartures: 4,
+      initialArrivals: 3,
     },
   ],
 };

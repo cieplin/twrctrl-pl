@@ -4,13 +4,14 @@ import {
   cardinalsToHeading,
   distM,
   findRunwayEnd,
+  getLandingThresholdPos,
   headingDeg,
   type AirportConfig,
   type AirportNode,
 } from '../data/airports/types.ts';
 import { createClearanceAndReadback, createPilotInitialCall } from '../audio/phraseology.ts';
 import { parseCommand } from './commandParser.ts';
-import { buildAdjacency, computeTaxiRoute, findNearestNode } from './pathfinder.ts';
+import { buildAdjacency, computeTaxiRoute, findNearestNode, getGraph, matchesTaxiwayToken } from './pathfinder.ts';
 import { addScoreRemark, evaluateSafetyAndRecovery, gradeCompletedFlight } from './scoring.ts';
 import { spawnArrival, spawnDeparture } from './trafficGenerator.ts';
 import type {
@@ -165,7 +166,7 @@ export function executeCommand(
   const ac = sim.aircraft.find((a) => a.callsign === cmd.callsign);
   if (!ac) return { ok: false, error: 'Nie znaleziono samolotu' };
 
-  const nodeMap = new Map<string, AirportNode>(sim.airport.nodes.map((n) => [n.id, n]));
+  const { nodeMap } = getGraph(sim.airport);
   const startNodeId = ac.currentNodeId ?? findNearestNode(sim.airport, ac.x, ac.y).id;
 
   let seqNumber: number | undefined;
@@ -184,6 +185,7 @@ export function executeCommand(
       ac.lastCallReminderSec = null;
       ac.manualHold = false;
       ac.pushTargetHeadingDeg = targetDeg;
+      ac.pushTargetNodeId = apronNode?.id ?? null;
       ac.pushStartPos = { x: ac.x, y: ac.y };
       ac.pushEndPos = apronNode ? { x: apronNode.x, y: apronNode.y } : { x: ac.x, y: ac.y - 45 };
       ac.pushTimerSec = 0;
@@ -198,6 +200,7 @@ export function executeCommand(
         ac.pushStartPos = { x: ac.x, y: ac.y };
         ac.pushEndPos = { x: stand.x, y: stand.y };
         ac.pushTargetHeadingDeg = stand.standInfo?.headingDeg ?? ac.headingDeg;
+        ac.pushTargetNodeId = ac.standId;
         ac.pushTimerSec = 0;
       }
       break;
@@ -237,6 +240,8 @@ export function executeCommand(
       if (!parsed.previewRoute || !parsed.previewRoute.complete) {
         return { ok: false, error: 'Niepełna trasa do stanowiska' };
       }
+      ac.standId = cmd.standNodeId;
+      ac.standLabel = cmd.standLabel;
       ac.route = parsed.previewRoute;
       ac.routeCursor = 0;
       ac.activeHold = null;
@@ -513,8 +518,7 @@ export function stepSimulation(
     return;
   }
 
-  const nodeMap = new Map<string, AirportNode>(sim.airport.nodes.map((n) => [n.id, n]));
-  const adj = buildAdjacency(sim.airport);
+  const { nodeMap, adj } = getGraph(sim.airport);
 
   // Automatic traffic spawning (non-sandbox)
   if (sim.mode !== 'sandbox') {
@@ -576,11 +580,12 @@ export function stepSimulation(
           ac.speedKts = t < 1 ? 4 : 0;
 
           if (t >= 1) {
-            const nearest = findNearestNode(sim.airport, ac.x, ac.y);
-            ac.currentNodeId = nearest.id;
+            const targetId = ac.pushTargetNodeId ?? findNearestNode(sim.airport, ac.x, ac.y).id;
+            ac.currentNodeId = targetId;
+            ac.pushTargetNodeId = null;
             ac.headingDeg = ac.pushTargetHeadingDeg;
             ac.speedKts = 0;
-            if (nearest.id === ac.standId) {
+            if (targetId === ac.standId) {
               ac.phase = 'REQUEST_PUSH_OR_START';
               ac.callWaitingSinceSec = sim.simTimeSec;
             } else {
@@ -672,8 +677,8 @@ export function stepSimulation(
       case 'FINAL_APPROACH': {
         const rwyInfo = findRunwayEnd(sim.airport, ac.assignedRunway);
         if (!rwyInfo) break;
-        const thr = nodeMap.get(rwyInfo.end.thresholdNodeId);
-        if (!thr) break;
+        const ldgThr = getLandingThresholdPos(sim.airport, rwyInfo.end, nodeMap);
+        if (!ldgThr) break;
 
         const targetKts = ac.minSpeed ? spec.minApproachKts : spec.approachKts;
         ac.speedKts += (targetKts - ac.speedKts) * Math.min(1, dtSec * 0.8);
@@ -683,9 +688,9 @@ export function stepSimulation(
         ac.y += Math.cos(rad) * mps * dtSec;
         ac.headingDeg = rwyInfo.end.headingDeg;
 
-        // Remaining distance along approach axis
-        const dx = thr.x - ac.x;
-        const dy = thr.y - ac.y;
+        // Remaining distance along approach axis to landing threshold (accounting for DTHR)
+        const dx = ldgThr.x - ac.x;
+        const dy = ldgThr.y - ac.y;
         const alongM = dx * Math.sin(rad) + dy * Math.cos(rad);
         ac.distanceNm = Math.max(0, alongM / 1852);
         ac.altitudeFt = Math.max(0, Math.round(ac.distanceNm * 318));
@@ -698,7 +703,7 @@ export function stepSimulation(
           break;
         }
 
-        // Touchdown!
+        // Touchdown past displaced threshold!
         if (alongM <= 120) {
           ac.phase = 'LANDING_ROLL';
           ac.altitudeFt = 0;
@@ -811,6 +816,16 @@ function stepGroundMovement(
     ) {
       continue;
     }
+    // Aircraft cleanly parked inside a bay do not block traffic moving along parallel taxilanes
+    if (
+      (other.phase === 'REQUEST_PUSH_OR_START' ||
+        other.phase === 'STARTING_ENGINES' ||
+        other.phase === 'READY_TO_TAXI') &&
+      other.currentNodeId === other.standId &&
+      targetNode.id !== other.standId
+    ) {
+      continue;
+    }
     const sep = distM(ac.x, ac.y, other.x, other.y);
     if (sep < 75) {
       const dot =
@@ -875,9 +890,6 @@ function stepGroundMovement(
         const rwyInfo = findRunwayEnd(sim.airport, ac.assignedRunway);
         if (rwyInfo) ac.headingDeg = rwyInfo.end.headingDeg;
         ac.phase = 'LINED_UP';
-        if (ac.lineUpWaitTimerSec < 0) {
-          // Will launch on next tick
-        }
       } else if (ac.phase === 'VACATING') {
         ac.phase = 'TAXIING_IN';
         ac.callWaitingSinceSec = sim.simTimeSec;
@@ -895,6 +907,10 @@ function stepGroundMovement(
   }
 }
 
+function isNonRunwayNode(n: AirportNode | undefined): boolean {
+  return Boolean(n && n.kind !== 'runway_entry' && n.kind !== 'runway_center');
+}
+
 function pickLandingExitRoute(
   sim: SimState,
   ac: Aircraft,
@@ -906,26 +922,29 @@ function pickLandingExitRoute(
   if (!rwyInfo) return null;
   const rad = (rwyInfo.end.headingDeg * Math.PI) / 180;
   const rwySet = new Set(runwayNodeIds);
+  const standNode = nodeMap.get(ac.standId);
 
   // Pick closest runway node ahead of (or near) aircraft with an exit edge
   let bestNode: AirportNode | null = null;
+  let bestExit: ReturnType<typeof buildAdjacency> extends Map<string, (infer U)[]> ? U | null : never = null;
   let bestScore = Infinity;
 
   for (const nid of runwayNodeIds) {
     const n = nodeMap.get(nid);
     if (!n) continue;
     const nbrs = adj.get(nid) ?? [];
-    const exits = nbrs.filter((e) => !rwySet.has(e.to));
+    const exits = nbrs.filter((e) => !rwySet.has(e.to) && isNonRunwayNode(nodeMap.get(e.to)));
     if (exits.length === 0) continue;
 
     // Match explicit VCTE exit name if given
     if (ac.vacateInstruction?.exitName) {
-      const match = exits.find(
-        (e) => e.edge.name.toUpperCase() === ac.vacateInstruction?.exitName?.toUpperCase()
-      );
+      const targetExitName = ac.vacateInstruction.exitName;
+      const match = exits.find((e) => matchesTaxiwayToken(e.edge.name, targetExitName));
       if (match) {
         const hs = nodeMap.get(match.to);
-        const afterHs = hs ? (adj.get(hs.id) ?? []).find((x) => !rwySet.has(x.to)) : undefined;
+        const afterHs = hs
+          ? (adj.get(hs.id) ?? []).find((x) => !rwySet.has(x.to) && isNonRunwayNode(nodeMap.get(x.to)))
+          : undefined;
         return {
           nodeIds: afterHs ? [nid, match.to, afterHs.to] : [nid, match.to],
           edgeNames: afterHs ? [match.edge.name, afterHs.edge.name] : [match.edge.name],
@@ -937,20 +956,32 @@ function pickLandingExitRoute(
     }
 
     const along = (n.x - ac.x) * Math.sin(rad) + (n.y - ac.y) * Math.cos(rad);
-    const score = along >= -80 ? Math.abs(along) : Math.abs(along) + 2000;
-    if (score < bestScore) {
-      bestScore = score;
-      bestNode = n;
+    for (const ex of exits) {
+      const exitTarget = nodeMap.get(ex.to);
+      let score = along >= -80 ? Math.abs(along) : Math.abs(along) + 2000;
+      if (ex.edge.rapidExitFor && ex.edge.rapidExitFor === rwyInfo.end.designator) {
+        score -= 180;
+      }
+      if (standNode && exitTarget) {
+        const dCur = distM(n.x, n.y, standNode.x, standNode.y);
+        const dAfter = distM(exitTarget.x, exitTarget.y, standNode.x, standNode.y);
+        if (dAfter < dCur) score -= 120;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestNode = n;
+        bestExit = ex;
+      }
     }
   }
 
-  if (!bestNode) return null;
-  const exitEdge = (adj.get(bestNode.id) ?? []).find((e) => !rwySet.has(e.to));
-  if (!exitEdge) return null;
-  const afterHs = (adj.get(exitEdge.to) ?? []).find((x) => !rwySet.has(x.to));
+  if (!bestNode || !bestExit) return null;
+  const afterHs = (adj.get(bestExit.to) ?? []).find(
+    (x) => !rwySet.has(x.to) && isNonRunwayNode(nodeMap.get(x.to))
+  );
   return {
-    nodeIds: afterHs ? [bestNode.id, exitEdge.to, afterHs.to] : [bestNode.id, exitEdge.to],
-    edgeNames: afterHs ? [exitEdge.edge.name, afterHs.edge.name] : [exitEdge.edge.name],
+    nodeIds: afterHs ? [bestNode.id, bestExit.to, afterHs.to] : [bestNode.id, bestExit.to],
+    edgeNames: afterHs ? [bestExit.edge.name, afterHs.edge.name] : [bestExit.edge.name],
     complete: true,
     holds: [],
     allowedCrossings: [rwyInfo.runway.id],

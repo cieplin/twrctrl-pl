@@ -94,6 +94,7 @@ export interface Aircraft {
   lastCallReminderSec: number | null;
   pushTimerSec: number;
   pushTargetHeadingDeg: number | null;
+  pushTargetNodeId?: string | null;
   pushStartPos: { x: number; y: number } | null;
   pushEndPos: { x: number; y: number } | null;
   startTimerSec: number;

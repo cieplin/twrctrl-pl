@@ -35,15 +35,16 @@ describe('TWRSCORE & Safety Separation Engine', () => {
     const d1 = spawnDeparture(sim, () => 0.2, true)!;
     const a1 = spawnArrival(sim, () => 0.4, 1.0)!;
 
-    // Place both aircraft right inside EPWA crossing zone (-450, 400)
+    // Place both aircraft right inside EPWA crossing-runway intersection zone
+    const xz = EPWA.runways[0].intersectionZone!;
     d1.phase = 'TAKEOFF_ROLL';
-    d1.x = -450;
-    d1.y = 400;
+    d1.x = xz.x;
+    d1.y = xz.y;
     d1.altitudeFt = 0;
 
     a1.phase = 'LANDING_ROLL';
-    a1.x = -440;
-    a1.y = 410;
+    a1.x = xz.x + 10;
+    a1.y = xz.y + 10;
     a1.altitudeFt = 0;
 
     evaluateSafetyAndRecovery(sim, 0.1);

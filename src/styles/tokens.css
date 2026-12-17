@@ -35,15 +35,19 @@
 
   /* Canvas surface tokens */
   --canvas-bg: #090e14;
+  --canvas-turf: #0c141d;
   --canvas-grid: rgba(148, 163, 184, 0.06);
   --canvas-apron: #161f2b;
   --canvas-building: #222e3d;
   --canvas-building-stroke: #3b4f68;
   --canvas-taxiway: #1c2735;
+  --canvas-shoulder: #101720;
   --canvas-taxiway-line: #d49b35;
   --canvas-runway: #252f3d;
   --canvas-runway-edge: #cbd5e1;
   --canvas-hold-short: #ef4444;
+  --canvas-jetway: #64748b;
+  --canvas-stand-box: rgba(212, 155, 53, 0.34);
   --canvas-label-bg: rgba(11, 17, 24, 0.86);
   --canvas-radar-ring: rgba(56, 189, 248, 0.16);
 }
@@ -68,15 +72,19 @@
   --color-rx: #d97706;
 
   --canvas-bg: #e5ebf1;
+  --canvas-turf: #dce5ed;
   --canvas-grid: rgba(15, 23, 42, 0.06);
   --canvas-apron: #cfd8e3;
   --canvas-building: #94a3b8;
   --canvas-building-stroke: #475569;
   --canvas-taxiway: #b8c4d0;
+  --canvas-shoulder: #9aa7b6;
   --canvas-taxiway-line: #b45309;
   --canvas-runway: #334155;
   --canvas-runway-edge: #f8fafc;
   --canvas-hold-short: #dc2626;
+  --canvas-jetway: #475569;
+  --canvas-stand-box: rgba(180, 83, 9, 0.36);
   --canvas-label-bg: rgba(255, 255, 255, 0.92);
   --canvas-radar-ring: rgba(2, 132, 199, 0.22);
 }
@@ -101,15 +109,19 @@
   --color-rx: #d4ff59;
 
   --canvas-bg: #030905;
+  --canvas-turf: #051109;
   --canvas-grid: rgba(57, 255, 136, 0.08);
   --canvas-apron: #08180d;
   --canvas-building: #0f2c19;
   --canvas-building-stroke: #287544;
   --canvas-taxiway: #0b2213;
+  --canvas-shoulder: #06150b;
   --canvas-taxiway-line: #34c76c;
   --canvas-runway: #11301c;
   --canvas-runway-edge: #6effa8;
   --canvas-hold-short: #ff6b6b;
+  --canvas-jetway: #287544;
+  --canvas-stand-box: rgba(212, 255, 89, 0.34);
   --canvas-label-bg: rgba(3, 9, 5, 0.9);
   --canvas-radar-ring: rgba(57, 255, 136, 0.22);
 }
@@ -135,15 +147,19 @@
   --color-rx: #e69f00;
 
   --canvas-bg: #090c12;
+  --canvas-turf: #0e141f;
   --canvas-grid: rgba(248, 250, 252, 0.06);
   --canvas-apron: #18202c;
   --canvas-building: #263142;
   --canvas-building-stroke: #4c5e7a;
   --canvas-taxiway: #1e2838;
+  --canvas-shoulder: #111822;
   --canvas-taxiway-line: #f0e442;
   --canvas-runway: #283344;
   --canvas-runway-edge: #ffffff;
   --canvas-hold-short: #d55e00;
+  --canvas-jetway: #64748b;
+  --canvas-stand-box: rgba(240, 228, 66, 0.36);
   --canvas-label-bg: rgba(12, 16, 23, 0.92);
   --canvas-radar-ring: rgba(86, 180, 233, 0.22);
 }

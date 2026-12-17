@@ -1,6 +1,7 @@
 import { AIRCRAFT_TYPES, AIRLINES } from '../data/airlines.ts';
 import {
   findRunwayEnd,
+  getLandingThresholdPos,
   type AirportConfig,
   type AirportNode,
 } from '../data/airports/types.ts';
@@ -124,6 +125,7 @@ export function spawnDeparture(
     lastCallReminderSec: null,
     pushTimerSec: 0,
     pushTargetHeadingDeg: null,
+    pushTargetNodeId: null,
     pushStartPos: null,
     pushEndPos: null,
     startTimerSec: 0,
@@ -166,8 +168,8 @@ export function spawnArrival(
   const rwyInfo = findRunwayEnd(sim.airport, sim.activeArrRunway);
   if (!rwyInfo) return null;
   const { end } = rwyInfo;
-  const thrNode = sim.airport.nodes.find((n) => n.id === end.thresholdNodeId);
-  if (!thrNode) return null;
+  const ldgThr = getLandingThresholdPos(sim.airport, end);
+  if (!ldgThr) return null;
 
   // Avoid spawning on top of another inbound on final
   const tooClose = sim.aircraft.some(
@@ -180,9 +182,9 @@ export function spawnArrival(
 
   const distMeters = actualDistNm * 1852;
   const rad = (end.headingDeg * Math.PI) / 180;
-  // Inbound approaches from behind the threshold (opposite of runway heading)
-  const x = thrNode.x - Math.sin(rad) * distMeters;
-  const y = thrNode.y - Math.cos(rad) * distMeters;
+  // Inbound approaches from behind the landing threshold (opposite of runway heading)
+  const x = ldgThr.x - Math.sin(rad) * distMeters;
+  const y = ldgThr.y - Math.cos(rad) * distMeters;
   const altFt = Math.round(actualDistNm * 318); // ~3° ILS glideslope
 
   const { callsign, flightNumber } = generateCallsign(airlineIcao, existing, rng);
@@ -227,6 +229,7 @@ export function spawnArrival(
     lastCallReminderSec: null,
     pushTimerSec: 0,
     pushTargetHeadingDeg: null,
+    pushTargetNodeId: null,
     pushStartPos: null,
     pushEndPos: null,
     startTimerSec: 0,

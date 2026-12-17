@@ -16,6 +16,9 @@ export interface StandInfo {
   pushbackFacings?: string[];
   maxClass: AircraftSizeClass;
   apronTaxiway: string;
+  apronName?: string;
+  hasJetway?: boolean;
+  leadInDistanceM?: number;
 }
 
 export interface AirportNode {
@@ -49,6 +52,8 @@ export interface RunwayEnd {
   ldaM: number;
   ilsAvailable: boolean;
   preferredOps?: 'DEP' | 'ARR' | 'BOTH';
+  displacedThresholdM?: number;
+  stopwayM?: number;
 }
 
 export interface RunwayDef {
@@ -117,6 +122,9 @@ export interface AirportConfig {
   operators: OperatorWeight[];
   scenarios: ScenarioPreset[];
   boundsRadiusM: number;
+  fieldBoundary?: [number, number][];
+  towerPosition?: [number, number];
+  defaultCenter?: [number, number];
 }
 
 export function distM(ax: number, ay: number, bx: number, by: number): number {
@@ -178,3 +186,21 @@ export function cardinalsToHeading(facing: string): number | null {
 
 export const CARDINAL_DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 export type CardinalDirection = (typeof CARDINAL_DIRECTIONS)[number];
+
+export function getLandingThresholdPos(
+  airport: AirportConfig,
+  end: RunwayEnd,
+  nodeMap?: Map<string, AirportNode>
+): { x: number; y: number } | null {
+  const thrNode = nodeMap
+    ? nodeMap.get(end.thresholdNodeId)
+    : airport.nodes.find((n) => n.id === end.thresholdNodeId);
+  if (!thrNode) return null;
+  const dthr = end.displacedThresholdM ?? 0;
+  if (dthr <= 0) return { x: thrNode.x, y: thrNode.y };
+  const rad = (end.headingDeg * Math.PI) / 180;
+  return {
+    x: thrNode.x + Math.sin(rad) * dthr,
+    y: thrNode.y + Math.cos(rad) * dthr,
+  };
+}

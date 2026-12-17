@@ -577,14 +577,22 @@ function extractRunwayFromSpeech(tokens: string[], airport: AirportConfig, fallb
 }
 
 function extractTaxiwaysFromSpeech(tokens: string[], airport: AirportConfig): string[] {
-  const known = new Set(airport.edges.filter((e) => e.type !== 'runway').map((e) => e.name.toUpperCase()));
+  const known = new Set<string>();
+  for (const e of airport.edges) {
+    if (e.type !== 'runway') {
+      const u = e.name.toUpperCase();
+      known.add(u);
+      const fam = u.match(/^([A-Z]+)\d+$/);
+      if (fam) known.add(fam[1]);
+    }
+  }
   const mapped = tokens.map((t) => SPOKEN_TWY_LETTERS[t] ?? SPOKEN_DIGITS_MAP[t] ?? t.toUpperCase());
   const result: string[] = [];
 
   for (let i = 0; i < mapped.length; i++) {
     const cur = mapped[i];
     const next = mapped[i + 1];
-    if (/^[A-Z]$/.test(cur) && /^[0-9]$/.test(next ?? '')) {
+    if (/^[A-Z]+$/.test(cur) && /^[0-9]+$/.test(next ?? '')) {
       const combo = `${cur}${next}`;
       if (known.has(combo)) {
         result.push(combo);
@@ -592,7 +600,7 @@ function extractTaxiwaysFromSpeech(tokens: string[], airport: AirportConfig): st
         continue;
       }
     }
-    if (known.has(cur) && cur.length <= 2) {
+    if (known.has(cur) && cur.length <= 5) {
       result.push(cur);
     }
   }

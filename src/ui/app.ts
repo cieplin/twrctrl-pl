@@ -2,6 +2,7 @@ import { PttRecognizer } from '../audio/pttRecognizer.ts';
 import { makeRadioMessage, parseSpokenAtcToCommand } from '../audio/phraseology.ts';
 import { RadioController, type RadioSettings, type TtsBackendMode } from '../audio/radioController.ts';
 import { AIRPORT_LIST, getAirport } from '../data/airports/index.ts';
+import type { AirportNode } from '../data/airports/types.ts';
 import { AirportCanvasRenderer, distToThresholdText, formatSimTime } from '../render/airportCanvas.ts';
 import { getAutocompleteSuggestions, parseCommand } from '../sim/commandParser.ts';
 import { createInitialSimState, executeCommand, stepSimulation } from '../sim/engine.ts';
@@ -169,9 +170,15 @@ export class TwrCtrlApp {
     this.ptt.setLanguage(this.prefs.lang);
 
     const canvas = document.getElementById('airport-canvas') as HTMLCanvasElement;
-    this.renderer = new AirportCanvasRenderer(canvas, (callsign, track) => {
-      this.selectAircraft(callsign, track);
-    });
+    this.renderer = new AirportCanvasRenderer(
+      canvas,
+      (callsign, track) => {
+        this.selectAircraft(callsign, track);
+      },
+      (stand) => {
+        this.handleStandClick(stand);
+      }
+    );
 
     // Start initial paused session behind welcome dialog
     this.sim = createInitialSimState({
@@ -187,7 +194,7 @@ export class TwrCtrlApp {
     this.populateAirportSelector();
     this.syncSettingsInputs();
     this.syncAirportHeader();
-    this.renderer.resetCamera(this.sim.airport.boundsRadiusM);
+    this.renderer.resetCamera(this.sim.airport.boundsRadiusM, this.sim.airport.defaultCenter);
     this.renderRadioLog(true);
     this.renderStrips();
 
@@ -228,13 +235,13 @@ export class TwrCtrlApp {
       btnAirport.classList.add('active');
       btnRadar.classList.remove('active');
       this.renderer.setViewMode('airport');
-      this.renderer.resetCamera(this.sim.airport.boundsRadiusM);
+      this.renderer.resetCamera(this.sim.airport.boundsRadiusM, this.sim.airport.defaultCenter);
     });
     btnRadar.addEventListener('click', () => {
       btnRadar.classList.add('active');
       btnAirport.classList.remove('active');
       this.renderer.setViewMode('radar');
-      this.renderer.resetCamera(this.sim.airport.boundsRadiusM);
+      this.renderer.resetCamera(this.sim.airport.boundsRadiusM, this.sim.airport.defaultCenter);
     });
 
     // Speed buttons
@@ -270,7 +277,7 @@ export class TwrCtrlApp {
     document.getElementById('btn-zoom-in')!.addEventListener('click', () => this.renderer.zoomBy(1.25));
     document.getElementById('btn-zoom-out')!.addEventListener('click', () => this.renderer.zoomBy(0.8));
     document.getElementById('btn-center-map')!.addEventListener('click', () =>
-      this.renderer.resetCamera(this.sim.airport.boundsRadiusM)
+      this.renderer.resetCamera(this.sim.airport.boundsRadiusM, this.sim.airport.defaultCenter)
     );
 
     // Active runway selectors
@@ -488,11 +495,12 @@ export class TwrCtrlApp {
       btn.className = `airport-card${ap.icao === this.chosenAirportIcao ? ' selected' : ''}`;
       btn.dataset.icao = ap.icao;
       const rwys = ap.runways.map((r) => `${r.id} (${r.lengthM}m)`).join(' · ');
+      const standCount = ap.nodes.filter((n) => n.kind === 'stand').length;
       btn.innerHTML = `
         <span class="airport-icao">${ap.icao} / ${ap.iata}</span>
         <strong>${ap.shortName}</strong>
         <span style="font-size:0.82em;color:var(--color-text-muted)">${rwys}</span>
-        <span style="font-size:0.78em;color:var(--color-dep)">TWR ${ap.towerFreq} MHz</span>
+        <span style="font-size:0.78em;color:var(--color-dep)">${standCount} stanowisk · TWR ${ap.towerFreq} MHz</span>
       `;
       btn.addEventListener('click', () => {
         this.chosenAirportIcao = ap.icao;
@@ -543,6 +551,10 @@ export class TwrCtrlApp {
     this.radio.stopAll();
     this.selectedCallsign = null;
     this.cmdInput.value = '';
+    this.acOptions = [];
+    this.acIndex = -1;
+    this.renderAutocomplete();
+    this.renderer.setSelection(null, null);
     this.lastLogRenderedCount = 0;
     this.radioLogEl.innerHTML = '';
 
@@ -563,7 +575,7 @@ export class TwrCtrlApp {
     this.dlgAirport.close();
     this.syncAirportHeader();
     this.setTimeScale(1);
-    this.renderer.resetCamera(ap.boundsRadiusM);
+    this.renderer.resetCamera(ap.boundsRadiusM, ap.defaultCenter);
     this.renderRadioLog(true);
     this.renderStrips();
     this.setFeedback(`Rozpoczęto kontrolę na ${ap.icao} (${ap.towerFreq} MHz).`, 'ready');
@@ -647,6 +659,36 @@ export class TwrCtrlApp {
     this.acIndex = -1;
     this.updateCommandPreview();
     this.renderStrips();
+  }
+
+  private handleStandClick(stand: AirportNode): void {
+    const info = stand.standInfo;
+    if (!info) return;
+    const selectedAc = this.selectedCallsign
+      ? this.sim.aircraft.find((a) => a.callsign === this.selectedCallsign)
+      : null;
+
+    if (
+      selectedAc &&
+      selectedAc.kind === 'ARR' &&
+      (selectedAc.phase === 'VACATING' ||
+        selectedAc.phase === 'TAXIING_IN' ||
+        selectedAc.phase === 'LANDING_ROLL' ||
+        selectedAc.phase === 'FINAL_APPROACH')
+    ) {
+      this.cmdInput.value = `${selectedAc.callsign} ${info.label} `;
+      this.cmdInput.focus();
+      this.acIndex = -1;
+      this.updateCommandPreview();
+      return;
+    }
+
+    const modeTxt = info.pushbackRequired ? 'PSHBK' : 'START';
+    const jetTxt = info.hasJetway ? ' · Rękaw' : '';
+    this.setFeedback(
+      `${info.label} (${info.apronName ?? 'APRON'}, max ${info.maxClass}, ${modeTxt}${jetTxt}) — wybierz przylot, aby wyznaczyć kołowanie.`,
+      'neutral'
+    );
   }
 
   private updateCommandPreview(): void {
