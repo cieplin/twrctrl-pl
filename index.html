@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="dark" data-text-size="normal">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b1118" />
+    <meta
+      name="description"
+      content="TWRCTRL-PL: działający offline przeglądarkowy symulator kontroli lotniska (Tower + Ground) dla EPWA, EPKK i EPGD z głosem radiowym VHF i Push-To-Talk."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>TWRCTRL-PL — Symulator Kontroli Lotniska &amp; Radio VHF</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- TOP STATUS & CONTROL BAR -->
+      <header class="topbar">
+        <div class="topbar-group">
+          <button type="button" id="btn-open-airports" class="brand-pill" aria-label="Wybierz lotnisko lub sesję">
+            <span id="hdr-icao">EPWA</span>
+            <span id="hdr-iata">WAW</span>
+          </button>
+          <span class="freq-badge" id="hdr-freq">TWR 118.305</span>
+          <div class="segmented" role="group" aria-label="Tryb widoku">
+            <button type="button" id="btn-view-airport" class="active">LOTNISKO</button>
+            <button type="button" id="btn-view-radar">RADAR</button>
+          </div>
+        </div>
+
+        <div class="topbar-group">
+          <button type="button" id="btn-twrscore" class="twrscore-btn" aria-label="Szczegóły punktacji TWRSCORE">
+            <span>TWRSCORE</span>
+            <span id="hdr-score" class="score-good">80.0</span>
+            <span id="hdr-score-trend">→</span>
+          </button>
+          <span class="freq-badge" id="hdr-clock">00:00</span>
+
+          <div class="segmented" role="group" aria-label="Tempo symulacji">
+            <button type="button" data-speed="0" id="btn-spd-0">PAUZA</button>
+            <button type="button" data-speed="1" id="btn-spd-1" class="active">1x</button>
+            <button type="button" data-speed="2" id="btn-spd-2">2x</button>
+            <button type="button" data-speed="4" id="btn-spd-4">4x</button>
+            <button type="button" data-speed="10" id="btn-spd-10">10x</button>
+          </div>
+        </div>
+
+        <div class="topbar-group">
+          <button type="button" id="btn-toggle-twy" class="btn amber">DROGI TWY</button>
+          <button type="button" id="btn-toggle-radio" class="btn active">RADIO: WŁ</button>
+          <button type="button" id="btn-open-settings" class="btn">USTAWIENIA</button>
+          <button type="button" id="btn-open-help" class="btn">POMOC</button>
+          <span class="offline-chip" id="pwa-status-chip" title="Aplikacja gotowa do pracy bez internetu">OFFLINE</span>
+        </div>
+      </header>
+
+      <!-- MAIN AIRPORT / RADAR CANVAS -->
+      <main class="viewport-wrap">
+        <canvas id="airport-canvas" aria-label="Mapa lotniska i ruchu lotniczego"></canvas>
+
+        <div class="viewport-hud-tl">
+          <div class="rwy-pill">
+            <span>DEP:</span>
+            <select id="sel-dep-rwy" aria-label="Aktywny pas odlotów"></select>
+            <span>ARR:</span>
+            <select id="sel-arr-rwy" aria-label="Aktywny pas przylotów"></select>
+          </div>
+          <div class="rwy-pill" id="hud-wind-info">EPWA 29012G18KT 9999 Q1016</div>
+        </div>
+
+        <div class="viewport-hud-tr">
+          <button type="button" id="btn-zoom-in" class="hud-icon-btn" aria-label="Przybliż widok">+</button>
+          <button type="button" id="btn-zoom-out" class="hud-icon-btn" aria-label="Oddal widok">−</button>
+          <button type="button" id="btn-center-map" class="hud-icon-btn" aria-label="Wyśrodkuj mapę">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="7"/>
+              <line x1="12" y1="2" x2="12" y2="6"/>
+              <line x1="12" y1="18" x2="12" y2="22"/>
+              <line x1="2" y1="12" x2="6" y2="12"/>
+              <line x1="18" y1="12" x2="22" y2="12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="active-tx-banner" id="active-tx-banner" aria-live="polite">
+          <span class="tx-dot" id="tx-banner-dot"></span>
+          <span id="tx-banner-text">NASŁUCH VHF...</span>
+        </div>
+      </main>
+
+      <!-- RIGHT FLIGHT STRIPS DOCK -->
+      <aside class="strips-dock" aria-label="Paski postępu lotów">
+        <div class="dock-header">
+          <span>PASEK LOTÓW</span>
+          <span id="strips-counter">0 RUCHÓW</span>
+        </div>
+
+        <div class="sandbox-bar" id="sandbox-bar">
+          <button type="button" id="btn-spawn-dep" class="btn">+ ODLOT</button>
+          <button type="button" id="btn-spawn-arr" class="btn">+ PRZYLOT</button>
+        </div>
+
+        <div class="strips-scroll">
+          <section>
+            <div class="strip-section-title">
+              <span>ODLOTY (DEP)</span>
+              <span id="dep-count">0</span>
+            </div>
+            <div class="strip-list" id="dep-strips"></div>
+          </section>
+
+          <section>
+            <div class="strip-section-title">
+              <span>PRZYLOTY (ARR)</span>
+              <span id="arr-count">0</span>
+            </div>
+            <div class="strip-list" id="arr-strips"></div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- BOTTOM RADIO CONSOLE -->
+      <section class="radio-console" aria-label="Konsola łączności radiowej VHF">
+        <div class="radio-log-pane">
+          <div class="pane-mini-hdr">
+            <span>DZIENNIK RADIOWY VHF</span>
+            <span id="radio-engine-badge">TTS: AUTO</span>
+          </div>
+          <div class="radio-log-list" id="radio-log-list"></div>
+        </div>
+
+        <div class="command-pane">
+          <div class="vhf-status-row">
+            <span id="vhf-tx-label">RX GOTOWY · PASMO 320–2950 Hz</span>
+            <div class="vu-meter" id="vu-meter" aria-hidden="true">
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+              <span class="vu-bar"></span>
+            </div>
+          </div>
+
+          <div class="cmd-feedback" id="cmd-feedback">
+            Kliknij samolot lub wpisz znak wywoławczy i komendę (np. LOT285 PSHBK E).
+          </div>
+
+          <form class="cmd-form" id="cmd-form">
+            <div class="autocomplete-box" id="autocomplete-box" role="listbox" aria-label="Podpowiedzi komend"></div>
+            <label for="cmd-input" class="visually-hidden">Komenda radiowa ATC</label>
+            <input
+              id="cmd-input"
+              class="cmd-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="[CALLSIGN] CEL / DROGA KOŁOWANIA..."
+            />
+            <button type="button" id="btn-ptt" class="ptt-btn" aria-label="Nadawaj głosem Push-To-Talk (przytrzymaj)">
+              PTT
+            </button>
+            <button type="submit" id="btn-cmd-send" class="btn primary">WYŚLIJ</button>
+          </form>
+
+          <div class="hint-shortcuts">
+            <span>Enter: wyślij · Tab / ↑↓: podpowiedź · Prawy Ctrl: Push-To-Talk</span>
+            <span id="ptt-status-text">Mikrofon PTT gotowy</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- DIALOG: AIRPORT & SESSION SELECTOR -->
+    <dialog id="dlg-airport" class="app-dialog" closedby="any" aria-labelledby="dlg-airport-title">
+      <div class="dlg-header">
+        <h1 id="dlg-airport-title">TWRCTRL-PL · Wybierz Lotnisko i Sesję</h1>
+        <form method="dialog">
+          <button type="submit" class="btn" aria-label="Zamknij okno">✕</button>
+        </form>
+      </div>
+      <div class="dlg-body">
+        <div class="airport-cards" id="airport-cards"></div>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label for="sel-game-mode">Tryb rozgrywki</label>
+            <select id="sel-game-mode">
+              <option value="session">Sesja kontrolera (30 min)</option>
+              <option value="scenario">Scenariusz treningowy</option>
+              <option value="sandbox">Sandbox (ręczne dodawanie ruchu)</option>
+            </select>
+          </div>
+
+          <div class="field-group" id="group-scenario">
+            <label for="sel-scenario">Scenariusz dla lotniska</label>
+            <select id="sel-scenario"></select>
+          </div>
+
+          <div class="field-group" id="group-traffic">
+            <label for="sel-traffic">Natężenie ruchu</label>
+            <select id="sel-traffic">
+              <option value="calm">Spokojny</option>
+              <option value="normal" selected>Normalny</option>
+              <option value="peak">Szczyt falowy</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="sel-start-lang">Język frazeologii radiowej</label>
+            <select id="sel-start-lang">
+              <option value="en">ICAO Angielski (realistyczna)</option>
+              <option value="pl">Polska frazeologia lotnicza</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="dlg-footer">
+        <button type="button" id="btn-test-radio-start" class="btn">Przetestuj radio VHF</button>
+        <button type="button" id="btn-start-session" class="btn primary" autofocus>ROZPOCZNIJ KONTROLĘ</button>
+      </div>
+    </dialog>
+
+    <!-- DIALOG: SETTINGS -->
+    <dialog id="dlg-settings" class="app-dialog" closedby="any" aria-labelledby="dlg-settings-title">
+      <div class="dlg-header">
+        <h1 id="dlg-settings-title">Ustawienia Konsoli i Radia VHF</h1>
+        <form method="dialog">
+          <button type="submit" class="btn" aria-label="Zamknij ustawienia">✕</button>
+        </form>
+      </div>
+      <div class="dlg-body">
+        <div class="form-grid">
+          <div class="field-group">
+            <label for="sel-theme">Motyw kolorystyczny</label>
+            <select id="sel-theme">
+              <option value="dark">Nocna Wieża A-SMGCS (Domyślny)</option>
+              <option value="light">Mapa AIP Jasny</option>
+              <option value="crt">Monitor Radarowy CRT</option>
+              <option value="colorblind">Wysoki Kontrast (Color-Blind Safe)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="sel-text-size">Rozmiar tekstu</label>
+            <select id="sel-text-size">
+              <option value="small">Mały</option>
+              <option value="normal">Normalny</option>
+              <option value="big">Duży</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="sel-phrase-lang">Frazeologia radiowa</label>
+            <select id="sel-phrase-lang">
+              <option value="en">ICAO Angielski (standard międzynarodowy)</option>
+              <option value="pl">Polski (frazeologia krajowa)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="sel-tts-backend">Silnik mowy Offline (TTS)</label>
+            <select id="sel-tts-backend">
+              <option value="auto">Auto (Głos systemowy + VHF / Formant DSP)</option>
+              <option value="system">System SpeechSynthesis + nakładka VHF</option>
+              <option value="dsp-pcm">Syntezator Formant PCM (pełny filtr 320–2950 Hz)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label for="rng-radio-vol">Głośność radia VHF: <span id="lbl-radio-vol">85%</span></label>
+            <input id="rng-radio-vol" type="range" min="0" max="100" value="85" />
+          </div>
+
+          <div class="field-group">
+            <label for="rng-static-vol">Szum nośnej i squelch VHF: <span id="lbl-static-vol">70%</span></label>
+            <input id="rng-static-vol" type="range" min="0" max="100" value="70" />
+          </div>
+
+          <div class="field-group">
+            <label for="rng-aircraft-vol">Dźwięki silników: <span id="lbl-aircraft-vol">50%</span></label>
+            <input id="rng-aircraft-vol" type="range" min="0" max="100" value="50" />
+          </div>
+        </div>
+      </div>
+      <div class="dlg-footer">
+        <button type="button" id="btn-test-radio" class="btn">Testuj transmisję VHF</button>
+        <form method="dialog">
+          <button type="submit" class="btn primary">Gotowe</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- DIALOG: TWRSCORE -->
+    <dialog id="dlg-score" class="app-dialog" closedby="any" aria-labelledby="dlg-score-title">
+      <div class="dlg-header">
+        <h1 id="dlg-score-title">Raport Wydajności i Bezpieczeństwa (TWRSCORE)</h1>
+        <form method="dialog">
+          <button type="submit" class="btn" aria-label="Zamknij raport">✕</button>
+        </form>
+      </div>
+      <div class="dlg-body" id="score-dialog-body"></div>
+      <div class="dlg-footer">
+        <form method="dialog">
+          <button type="submit" class="btn primary">Zamknij</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- DIALOG: HELP / CONTROLS -->
+    <dialog id="dlg-help" class="app-dialog" closedby="any" aria-labelledby="dlg-help-title">
+      <div class="dlg-header">
+        <h1 id="dlg-help-title">Instrukcja Kontrolera Wieży i Składnia Komend</h1>
+        <form method="dialog">
+          <button type="submit" class="btn" aria-label="Zamknij pomoc">✕</button>
+        </form>
+      </div>
+      <div class="dlg-body">
+        <p>
+          Obsługujesz jednocześnie stanowiska <strong>Ground</strong> oraz <strong>Tower</strong>. Kliknij samolot na mapie lub pasek po prawej, wpisz instrukcję w pasku <strong>RADIO</strong> (lub przytrzymaj przycisk <strong>PTT</strong> / <strong>Prawy Ctrl</strong>, aby nadać głosem) i naciśnij <strong>Enter</strong>.
+        </p>
+        <div class="cmd-ref-grid">
+          <div class="cmd-ref-card">
+            <code>PSHBK SE</code> / <code>START</code><br />
+            Wypychanie dziobem na kierunek (N/NE/E/SE/S/SW/W/NW) na bramkach z rękawem, albo <code>START</code> na stanowiskach z własnym rozruchem.
+          </div>
+          <div class="cmd-ref-card">
+            <code>29 O E E1</code> / <code>GATE 3 M1</code><br />
+            Kołowanie do progu pasa lub na stanowisko postojowe po wskazanych drogach kołowania. Podczas pisania trasa miga, dopóki nie będzie kompletna.
+          </div>
+          <div class="cmd-ref-card">
+            <code>CROSS 29</code> / <code>BKTRK 33</code><br />
+            Zgoda na przecięcie drogi startowej (kluczowe na EPWA przy kołowaniu drogą A przez pas 11/29) lub kołowanie po osi pasa.
+          </div>
+          <div class="cmd-ref-card">
+            <code>-E2</code> / <code>--A</code> / <code>.A LOT285</code><br />
+            Zatrzymanie przed drogą lub pasem (<code>-</code>), pozostanie poza (<code>--</code>) albo ustąpienie pierwszeństwa (<code>.</code>) ruchowi na drodze kołowania.
+          </div>
+          <div class="cmd-ref-card">
+            <code>29 LINE UP [BHND]</code><br />
+            Zajęcie pasa i oczekiwanie. Wariant <code>BHND</code> czeka, aż poprzedzający samolot minie wjazd na pas.
+          </div>
+          <div class="cmd-ref-card">
+            <code>29 CLRD TAKEOFF [EXPD]</code><br />
+            Zgoda na start (opcjonalnie <code>EXPD</code> bez zatrzymywania na znakach). <code>ABORT</code> przerywa rozbieg.
+          </div>
+          <div class="cmd-ref-card">
+            <code>CONTINUE</code> / <code>33 CLRD LAND</code><br />
+            Odpowiedź na pierwszy meldunek przylotu na prostej oraz zezwolenie na lądowanie. <code>EXPT LATE</code> utrzymuje podejście do 50 ft.
+          </div>
+          <div class="cmd-ref-card">
+            <code>VCTE S2 [EXPD]</code> / <code>GO AROUND</code><br />
+            Wskazanie zjazdu z pasa po przyziemieniu albo odesłanie na drugi krąg. <code>HOLD</code> / <code>RESUME</code> zatrzymuje i wznawia ruch.
+          </div>
+        </div>
+      </div>
+      <div class="dlg-footer">
+        <form method="dialog">
+          <button type="submit" class="btn primary">Powrót do wieży</button>
+        </form>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
